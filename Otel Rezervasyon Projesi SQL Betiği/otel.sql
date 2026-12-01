@@ -33,7 +33,8 @@ CREATE TABLE ek_hizmet (
 CREATE TABLE islem_log (
     islem_id INT PRIMARY KEY AUTO_INCREMENT,
     tablo_adi VARCHAR(50),
-    islem VARCHAR(50)
+    islem VARCHAR(50),
+    islem_tarihi DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 2. Diğer ara ve bağımlı tablolar sırayla gelir
