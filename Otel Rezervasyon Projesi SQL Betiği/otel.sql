@@ -76,8 +76,10 @@ CREATE TABLE oda_tipi (
 -- (sezon_fiyati ve oda_tipi karşılıklı bağ için ALTER ile de bağlanabilir ama bu sıra kurtarır)
 ALTER TABLE sezon_fiyati ADD FOREIGN KEY (tip_adi) REFERENCES oda_tipi(tip_adi);
 
+-- 12.12.26 kaan yıldırım: oda tablosunun primary keyi artık birçok otelde aynı oda numarasına sahip oda olabileceği için otel_id+oda_no şeklinde composite bir yapıya çekilmiştir
 CREATE TABLE oda (
-    oda_no INT PRIMARY KEY,
+    PRIMARY KEY (otel_id, oda_no),
+    oda_no INT,
     tip_adi VARCHAR(50),
     durum INT,
     kat INT,
