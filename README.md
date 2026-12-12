@@ -17,3 +17,8 @@ Ana tablolar:
 oda/oda_tipi/sezon_fiyati (oda ile fiyatlandırma),
 rezervasyon, konaklama (fiili giriş-çıkış),
 temizlik_kaydi, odeme, ek_hizmet/konaklama_hizmeti
+
+
+-Index-
+Index, veritabanında bir sütun araması yaparken bütün tabloyu baştan sona taramak yerine doğrudan aradığı kayda gitmesini sağlıyor. Rezervasyon tarihleri, oda numarası ve misafir e-postası sütunlarına index ekleyip öncesi ve sonrası karşılaştırıldı.
+EXPLAIN sorgularında olduğu gibi, index eklenmeden önce üç sorguda tabloyu satır satır taramak zorunda kalıyordu. Index eklendikten sonra aynı sorgular artık doğrudan ilgili satıra gidiyor. Bu sayede taranan satır sayısı azalıyor.
