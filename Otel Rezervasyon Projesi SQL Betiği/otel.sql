@@ -1,12 +1,24 @@
 SET FOREIGN_KEY_CHECKS = 0;
 
 -- 1. Hiçbir bağımlılığı olmayan ana tablolar önce oluşturulur
+CREATE TABLE otel (
+    otel_id INT PRIMARY KEY AUTO_INCREMENT,
+    otel_adi VARCHAR(100) NOT NULL,
+    adres VARCHAR(255),
+    telefon VARCHAR(20),
+    email VARCHAR(100),
+    manzara VARCHAR(150),
+    aktif BOOLEAN DEFAULT TRUE
+);
+
 CREATE TABLE personel (
     personel_id INT PRIMARY KEY AUTO_INCREMENT,
     ad VARCHAR(50),
     soyad VARCHAR(50),
     gorev VARCHAR(50),
-    ise_giris DATE
+    ise_giris DATE,
+    otel_id INT,
+    FOREIGN KEY (otel_id) REFERENCES otel(otel_id)
 );
 
 CREATE TABLE kullanici (
@@ -27,13 +39,17 @@ CREATE TABLE misafir (
 CREATE TABLE ek_hizmet (
     hizmet_id INT PRIMARY KEY AUTO_INCREMENT,
     hizmet_adi VARCHAR(50) UNIQUE,
-    birim_fiyat INT
+    birim_fiyat INT,
+    otel_id INT,
+    FOREIGN KEY (otel_id) REFERENCES otel(otel_id)
 );
 
 CREATE TABLE islem_log (
     islem_id INT PRIMARY KEY AUTO_INCREMENT,
     tablo_adi VARCHAR(50),
     islem VARCHAR(50),
+    otel_id INT,
+    FOREIGN KEY (otel_id) REFERENCES otel(otel_id),
     islem_tarihi DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -42,7 +58,9 @@ CREATE TABLE sezon_fiyati (
     temel_fiyat INT PRIMARY KEY,
     tip_adi VARCHAR(50),
     kapasite INT,
-    aciklama VARCHAR(50)
+    aciklama VARCHAR(50),
+    otel_id INT,
+    FOREIGN KEY (otel_id) REFERENCES otel(otel_id)
 );
 
 CREATE TABLE oda_tipi (
@@ -50,6 +68,8 @@ CREATE TABLE oda_tipi (
     kapasite INT,
     aciklama VARCHAR(50),
     temel_fiyat INT,
+    otel_id INT,
+    FOREIGN KEY (otel_id) REFERENCES otel(otel_id),
     FOREIGN KEY (temel_fiyat) REFERENCES sezon_fiyati(temel_fiyat)
 );
 
@@ -61,6 +81,8 @@ CREATE TABLE oda (
     tip_adi VARCHAR(50),
     durum INT,
     kat INT,
+    otel_id INT,
+    FOREIGN KEY (otel_id) REFERENCES otel(otel_id),
     FOREIGN KEY (tip_adi) REFERENCES oda_tipi(tip_adi)
 );
 --27.11.26 kaan yıldırım: oda tipi artık oda tablosundan fk olarak alınıyor, durum boolean rezervasyon aktifse true iptalse false
@@ -73,6 +95,8 @@ CREATE TABLE rezervasyon (
     giris_tarihi DATE NOT NULL,
     cikis_tarihi DATE NOT NULL,
     durum BOOLEAN NOT NULL DEFAULT TRUE,
+    otel_id INT,
+    FOREIGN KEY (otel_id) REFERENCES otel(otel_id),
     FOREIGN KEY (oda_tipi) REFERENCES oda_tipi(tip_adi)
 );
 --27.11.26 kaan yıldırım: primary key artık rezervasyon_id ile aynı bu sayede fazladan id oluşturma ihtiyacı ortadan kalktı 
@@ -82,6 +106,8 @@ CREATE TABLE konaklama (
     oda_no INT NOT NULL,
     gercek_giris DATE,
     gercek_cikis DATE,
+    otel_id INT,
+    FOREIGN KEY (otel_id) REFERENCES otel(otel_id),
     FOREIGN KEY (rezervasyon_id) REFERENCES rezervasyon(rezervasyon_id),
     FOREIGN KEY (personel_id) REFERENCES personel(personel_id),
     FOREIGN KEY (oda_no) REFERENCES oda(oda_no)
@@ -93,6 +119,8 @@ CREATE TABLE temizlik_kaydi (
     oda_no INT,
     durum BOOLEAN,
     tarih DATE,
+    otel_id INT,
+    FOREIGN KEY (otel_id) REFERENCES otel(otel_id),
     FOREIGN KEY (personel_id) REFERENCES personel(personel_id),
     FOREIGN KEY (oda_no) REFERENCES oda(oda_no)
 );
@@ -115,6 +143,8 @@ CREATE TABLE konaklama_hizmeti (
     hizmet_adi VARCHAR(50),
     adet INT,
     tarih DATE,
+    otel_id INT,
+    FOREIGN KEY (otel_id) REFERENCES otel(otel_id),
     FOREIGN KEY (konaklama_id) REFERENCES konaklama(konaklama_id),
     FOREIGN KEY (hizmet_adi) REFERENCES ek_hizmet(hizmet_adi)
 );
