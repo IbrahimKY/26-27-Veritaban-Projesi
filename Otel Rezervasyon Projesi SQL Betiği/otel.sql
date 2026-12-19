@@ -1,154 +1,146 @@
-SET FOREIGN_KEY_CHECKS = 0;
-
--- 1. Hiçbir bağımlılığı olmayan ana tablolar önce oluşturulur
 CREATE TABLE otel (
-    otel_id INT PRIMARY KEY AUTO_INCREMENT,
-    otel_adi VARCHAR(100) NOT NULL,
-    adres VARCHAR(255),
-    telefon VARCHAR(20),
-    email VARCHAR(100),
-    manzara VARCHAR(150),
-    aktif BOOLEAN DEFAULT TRUE
-);
+    otel_id   INT PRIMARY KEY AUTO_INCREMENT,
+    otel_adi  VARCHAR(100) NOT NULL,
+    adres     VARCHAR(255),
+    telefon   VARCHAR(20),
+    email     VARCHAR(100),
+    manzara   VARCHAR(150),
+    aktif     BOOLEAN NOT NULL DEFAULT TRUE CHECK (aktif IN (0, 1))
+) ENGINE = InnoDB;
 
 CREATE TABLE personel (
     personel_id INT PRIMARY KEY AUTO_INCREMENT,
-    ad VARCHAR(50),
-    soyad VARCHAR(50),
-    gorev VARCHAR(50),
-    ise_giris DATE,
-    otel_id INT,
+    ad          VARCHAR(50),
+    soyad       VARCHAR(50),
+    gorev       VARCHAR(50),
+    ise_giris   DATE,
+    otel_id     INT NOT NULL,
+    UNIQUE KEY uq_personel_id_otel (personel_id, otel_id),
     FOREIGN KEY (otel_id) REFERENCES otel(otel_id)
-);
+) ENGINE = InnoDB;
 
 CREATE TABLE kullanici (
     giris_bilgileri VARCHAR(50) PRIMARY KEY,
-    rol VARCHAR(50),
-    iliskili_kisi VARCHAR(50)
-);
+    rol             VARCHAR(50),
+    iliskili_kisi   VARCHAR(50)
+) ENGINE = InnoDB;
 
 CREATE TABLE misafir (
-    ad VARCHAR(50),
-    soyad VARCHAR(50),
-    `TC/pasaport` VARCHAR(50) PRIMARY KEY,
-    telefon VARCHAR(10),
-    email VARCHAR(50) UNIQUE,
-    dtarih DATE
-);
+    ad          VARCHAR(50) NOT NULL,
+    soyad       VARCHAR(50) NOT NULL,
+    tc_pasaport VARCHAR(50) PRIMARY KEY,
+    telefon     VARCHAR(20),
+    email       VARCHAR(50) UNIQUE,
+    dtarih      DATE
+) ENGINE = InnoDB;
 
 CREATE TABLE ek_hizmet (
-    hizmet_id INT PRIMARY KEY AUTO_INCREMENT,
-    hizmet_adi VARCHAR(50) UNIQUE,
-    birim_fiyat INT,
-    otel_id INT,
+    hizmet_id   INT PRIMARY KEY AUTO_INCREMENT,
+    hizmet_adi  VARCHAR(50) NOT NULL,
+    birim_fiyat DECIMAL(10,2) NOT NULL CHECK (birim_fiyat >= 0),
+    otel_id     INT NOT NULL,
+    UNIQUE (otel_id, hizmet_adi),
     FOREIGN KEY (otel_id) REFERENCES otel(otel_id)
-);
+) ENGINE = InnoDB;
 
 CREATE TABLE islem_log (
-    islem_id INT PRIMARY KEY AUTO_INCREMENT,
-    tablo_adi VARCHAR(50),
-    islem VARCHAR(50),
-    otel_id INT,
-    FOREIGN KEY (otel_id) REFERENCES otel(otel_id),
-    islem_tarihi DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-
--- 2. Diğer ara ve bağımlı tablolar sırayla gelir
-CREATE TABLE sezon_fiyati (
-    temel_fiyat INT PRIMARY KEY,
-    tip_adi VARCHAR(50),
-    kapasite INT,
-    aciklama VARCHAR(50),
-    otel_id INT,
+    islem_id     INT PRIMARY KEY AUTO_INCREMENT,
+    tablo_adi    VARCHAR(50) NOT NULL,
+    islem        VARCHAR(50) NOT NULL,
+    otel_id      INT NOT NULL,
+    islem_tarihi DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (otel_id) REFERENCES otel(otel_id)
-);
+) ENGINE = InnoDB;
 
 CREATE TABLE oda_tipi (
-    tip_adi VARCHAR(50) PRIMARY KEY,
-    kapasite INT,
-    aciklama VARCHAR(50),
-    temel_fiyat INT,
-    otel_id INT,
-    FOREIGN KEY (otel_id) REFERENCES otel(otel_id),
-    FOREIGN KEY (temel_fiyat) REFERENCES sezon_fiyati(temel_fiyat)
-);
+    tip_adi     VARCHAR(50) NOT NULL,
+    kapasite    INT NOT NULL CHECK (kapasite > 0),
+    aciklama    VARCHAR(50),
+    temel_fiyat DECIMAL(10,2) NOT NULL CHECK (temel_fiyat >= 0),
+    otel_id     INT NOT NULL,
+    PRIMARY KEY (otel_id, tip_adi),
+    FOREIGN KEY (otel_id) REFERENCES otel(otel_id)
+) ENGINE = InnoDB;
 
--- (sezon_fiyati ve oda_tipi karşılıklı bağ için ALTER ile de bağlanabilir ama bu sıra kurtarır)
-ALTER TABLE sezon_fiyati ADD FOREIGN KEY (tip_adi) REFERENCES oda_tipi(tip_adi);
+CREATE TABLE sezon_fiyati (
+    sezon_id         INT PRIMARY KEY AUTO_INCREMENT,
+    temel_fiyat      DECIMAL(10,2) NOT NULL CHECK (temel_fiyat >= 0),
+    tip_adi          VARCHAR(50) NOT NULL,
+    otel_id          INT NOT NULL,
+    baslangic_tarihi DATE NOT NULL,
+    bitis_tarihi     DATE NOT NULL,
+    CHECK (baslangic_tarihi < bitis_tarihi),
+    FOREIGN KEY (otel_id, tip_adi) REFERENCES oda_tipi(otel_id, tip_adi)
+) ENGINE = InnoDB;
 
--- 12.12.26 kaan yıldırım: oda tablosunun primary keyi artık birçok otelde aynı oda numarasına sahip oda olabileceği için otel_id+oda_no şeklinde composite bir yapıya çekilmiştir
 CREATE TABLE oda (
+    oda_no  INT NOT NULL,
+    tip_adi VARCHAR(50) NOT NULL,
+    durum   VARCHAR(20) NOT NULL DEFAULT 'Boş' CHECK (durum IN ('Boş', 'Dolu', 'Temizlikte')),
+    kat     INT,
+    otel_id INT NOT NULL,
     PRIMARY KEY (otel_id, oda_no),
-    oda_no INT,
-    tip_adi VARCHAR(50),
-    durum INT,
-    kat INT,
-    otel_id INT,
-    FOREIGN KEY (otel_id) REFERENCES otel(otel_id),
-    FOREIGN KEY (tip_adi) REFERENCES oda_tipi(tip_adi)
-);
---27.11.26 kaan yıldırım: oda tipi artık oda tablosundan fk olarak alınıyor, durum boolean rezervasyon aktifse true iptalse false
+    FOREIGN KEY (otel_id, tip_adi) REFERENCES oda_tipi(otel_id, tip_adi)
+) ENGINE = InnoDB;
+
 CREATE TABLE rezervasyon (
-    rezervasyon_id INT PRIMARY KEY AUTO_INCREMENT,
-    kisi_sayisi INT,
-    misafir_adisoyadi VARCHAR(50),
-    oda_tipi VARCHAR(50),
-    olusturma_tarihi DATE,
-    giris_tarihi DATE NOT NULL,
-    cikis_tarihi DATE NOT NULL,
-    durum BOOLEAN NOT NULL DEFAULT TRUE,
-    otel_id INT,
-    FOREIGN KEY (otel_id) REFERENCES otel(otel_id),
-    FOREIGN KEY (oda_tipi) REFERENCES oda_tipi(tip_adi)
-);
---27.11.26 kaan yıldırım: primary key artık rezervasyon_id ile aynı bu sayede fazladan id oluşturma ihtiyacı ortadan kalktı 
+    rezervasyon_id      INT PRIMARY KEY AUTO_INCREMENT,
+    kisi_sayisi         INT NOT NULL CHECK (kisi_sayisi > 0),
+    misafir_tc_pasaport VARCHAR(50) NOT NULL,
+    oda_tipi            VARCHAR(50) NOT NULL,
+    olusturma_tarihi    DATE,
+    giris_tarihi        DATE NOT NULL,
+    cikis_tarihi        DATE NOT NULL,
+    durum               BOOLEAN NOT NULL DEFAULT TRUE CHECK (durum IN (0, 1)),
+    otel_id             INT NOT NULL,
+    CHECK (giris_tarihi < cikis_tarihi),
+    UNIQUE KEY uq_rezervasyon_id_otel (rezervasyon_id, otel_id),
+    FOREIGN KEY (misafir_tc_pasaport) REFERENCES misafir(tc_pasaport),
+    FOREIGN KEY (otel_id, oda_tipi) REFERENCES oda_tipi(otel_id, tip_adi)
+) ENGINE = InnoDB;
+
 CREATE TABLE konaklama (
     rezervasyon_id INT PRIMARY KEY,
-    personel_id INT,
-    oda_no INT NOT NULL,
-    gercek_giris DATE,
-    gercek_cikis DATE,
-    otel_id INT,
-    FOREIGN KEY (otel_id) REFERENCES otel(otel_id),
-    FOREIGN KEY (rezervasyon_id) REFERENCES rezervasyon(rezervasyon_id),
-    FOREIGN KEY (personel_id) REFERENCES personel(personel_id),
-    FOREIGN KEY (oda_no) REFERENCES oda(oda_no)
-);
+    personel_id    INT,
+    oda_no         INT NOT NULL,
+    gercek_giris   DATE NOT NULL,
+    gercek_cikis   DATE,
+    otel_id        INT NOT NULL,
+    CHECK (gercek_cikis IS NULL OR gercek_cikis > gercek_giris),
+    UNIQUE KEY uq_konaklama_id_otel (rezervasyon_id, otel_id),
+    -- Composite FK'ler rezervasyon, personel ve odanın aynı otele ait olmasını garanti eder.
+    FOREIGN KEY (rezervasyon_id, otel_id) REFERENCES rezervasyon(rezervasyon_id, otel_id),
+    FOREIGN KEY (personel_id, otel_id) REFERENCES personel(personel_id, otel_id),
+    FOREIGN KEY (otel_id, oda_no) REFERENCES oda(otel_id, oda_no)
+) ENGINE = InnoDB;
 
 CREATE TABLE temizlik_kaydi (
     temizlik_id INT PRIMARY KEY AUTO_INCREMENT,
     personel_id INT,
-    oda_no INT,
-    durum BOOLEAN,
-    tarih DATE,
-    otel_id INT,
-    FOREIGN KEY (otel_id) REFERENCES otel(otel_id),
-    FOREIGN KEY (personel_id) REFERENCES personel(personel_id),
-    FOREIGN KEY (oda_no) REFERENCES oda(oda_no)
-);
-
--- Oda tablosundaki durum sütunu temizlik_kaydi'na bağlandığı için FK sonradan eklenir
-ALTER TABLE oda ADD FOREIGN KEY (durum) REFERENCES temizlik_kaydi(temizlik_id);
+    oda_no      INT NOT NULL,
+    durum       BOOLEAN NOT NULL DEFAULT FALSE CHECK (durum IN (0, 1)),
+    tarih       DATE NOT NULL,
+    otel_id     INT NOT NULL,
+    FOREIGN KEY (personel_id, otel_id) REFERENCES personel(personel_id, otel_id),
+    FOREIGN KEY (otel_id, oda_no) REFERENCES oda(otel_id, oda_no)
+) ENGINE = InnoDB;
 
 CREATE TABLE odeme (
-    dekont_no VARCHAR(50) PRIMARY KEY,
-    tarih DATE,
-    konaklama_id INT,
-    tutar INT,
-    odeme_turu VARCHAR(50),
-    FOREIGN KEY (konaklama_id) REFERENCES konaklama(konaklama_id)
-);
+    dekont_no    VARCHAR(50) PRIMARY KEY,
+    tarih        DATE NOT NULL,
+    konaklama_id INT NOT NULL,
+    tutar        DECIMAL(12,2) NOT NULL CHECK (tutar > 0),
+    odeme_turu   VARCHAR(50) NOT NULL,
+    FOREIGN KEY (konaklama_id) REFERENCES konaklama(rezervasyon_id)
+) ENGINE = InnoDB;
 
 CREATE TABLE konaklama_hizmeti (
-    kayit_id INT PRIMARY KEY AUTO_INCREMENT,
-    konaklama_id INT,
-    hizmet_adi VARCHAR(50),
-    adet INT,
-    tarih DATE,
-    otel_id INT,
-    FOREIGN KEY (otel_id) REFERENCES otel(otel_id),
-    FOREIGN KEY (konaklama_id) REFERENCES konaklama(konaklama_id),
-    FOREIGN KEY (hizmet_adi) REFERENCES ek_hizmet(hizmet_adi)
-);
-
-SET FOREIGN_KEY_CHECKS = 1;
+    kayit_id     INT PRIMARY KEY AUTO_INCREMENT,
+    konaklama_id INT NOT NULL,
+    hizmet_adi   VARCHAR(50) NOT NULL,
+    adet         INT NOT NULL CHECK (adet > 0),
+    tarih        DATE NOT NULL,
+    otel_id      INT NOT NULL,
+    FOREIGN KEY (konaklama_id, otel_id) REFERENCES konaklama(rezervasyon_id, otel_id),
+    FOREIGN KEY (otel_id, hizmet_adi) REFERENCES ek_hizmet(otel_id, hizmet_adi)
+) ENGINE = InnoDB;
