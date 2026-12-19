@@ -1,58 +1,28 @@
-
--- EXPLAIN 1
-EXPLAIN SELECT * FROM rezervasyon
-WHERE giris_tarihi>= '2026-06-01' AND cikis_tarihi <= '2026-06-30';
-
--- EXPLAIN 2
-EXPLAIN SELECT * FROM konaklama 
-WHERE oda_no = 305;
-
--- EXPLAIN 3
-EXPLAIN SELECT * FROM misafir
-WHERE email = 'misafir1@test.com';
-
--- SÜREYİ ÖLÇ
-SET profiling = 1;
-
+-- İndeks öncesi performans testleri
+EXPLAIN ANALYZE
 SELECT * FROM rezervasyon
-WHERE giris_tarihi>= '2026-06-01' AND cikis_tarihi <= '2026-06-30';
+WHERE otel_id = 1 AND oda_tipi = 'Standart'
+  AND giris_tarihi < '2026-07-01' AND cikis_tarihi > '2026-06-01';
 
-SELECT * FROM konaklama 
-WHERE oda_no = 305;
+EXPLAIN ANALYZE
+SELECT * FROM konaklama WHERE otel_id = 1 AND oda_no = 305;
 
-SELECT * FROM misafir
-WHERE email = 'misafir1@test.com';
+EXPLAIN ANALYZE
+SELECT * FROM misafir WHERE email = 'misafir1@test.com';
 
--- SÜREYİ GÖR
-SHOW PROFILES;
+-- Oda numarası ve e-posta için FK ve UNIQUE indeksleri zaten var, yalnızca tarih indeksleri eklenir.
+CREATE INDEX idx_rezervasyon_tarih     ON rezervasyon (otel_id, oda_tipi, giris_tarihi, cikis_tarihi);
+CREATE INDEX idx_konaklama_tarih       ON konaklama (otel_id, gercek_giris, gercek_cikis);
+CREATE INDEX idx_odeme_tarih_konaklama ON odeme (tarih, konaklama_id);
 
-
--- INDEX OLUŞTURMA
-
-CREATE INDEX idx_rezervasyon_tarih ON rezervasyon (giris_tarihi, cikis_tarihi);
-CREATE INDEX idx_konaklama_oda_no ON konaklama (oda_no);
-CREATE INDEX idx_misafir_email ON misafir (email);
-
-
--- TEKRARDAN TEST
-EXPLAIN SELECT * FROM rezervasyon
-WHERE giris_tarihi >= '2026-06-01' AND cikis_tarihi <= '2026-06-30';
-
-EXPLAIN SELECT * FROM konaklama
-WHERE oda_no = 305;
-
-EXPLAIN SELECT * FROM misafir
-WHERE email = 'misafir1@test.com';
-
-SET profiling = 1;
-
+-- İndeks sonrası performans testleri
+EXPLAIN ANALYZE
 SELECT * FROM rezervasyon
-WHERE giris_tarihi >= '2026-06-01' AND cikis_tarihi <= '2026-06-30';
+WHERE otel_id = 1 AND oda_tipi = 'Standart'
+  AND giris_tarihi < '2026-07-01' AND cikis_tarihi > '2026-06-01';
 
-SELECT * FROM konaklama
-WHERE oda_no = 305;
+EXPLAIN ANALYZE
+SELECT * FROM konaklama WHERE otel_id = 1 AND oda_no = 305;
 
-SELECT * FROM misafir
-WHERE email = 'misafir25@test.com';
-
-SHOW PROFILES;
+EXPLAIN ANALYZE
+SELECT * FROM misafir WHERE email = 'misafir1@test.com';
