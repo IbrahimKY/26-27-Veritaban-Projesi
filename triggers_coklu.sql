@@ -1,421 +1,365 @@
+DELIMITER //
+
+DROP PROCEDURE IF EXISTS sp_SezonKontrol//
+
+CREATE PROCEDURE sp_SezonKontrol(
+    IN p_otel_id   INT,
+    IN p_tip_adi   VARCHAR(50),
+    IN p_baslangic DATE,
+    IN p_bitis     DATE,
+    IN p_haric_id  INT
+)
+BEGIN
+    DECLARE v_kilit INT;
+
+    IF p_baslangic IS NULL OR p_bitis IS NULL OR p_baslangic >= p_bitis THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Sezon tarih araligi gecersiz!';
+    END IF;
+
+    -- Aynı oda tipindeki eşzamanlı işlemleri sıraya almak için oda_tipi satırı kilitlenir.
+    SELECT COUNT(*) INTO v_kilit
+    FROM oda_tipi
+    WHERE otel_id = p_otel_id AND tip_adi = p_tip_adi
+    FOR UPDATE;
+
+    IF v_kilit = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Oda tipi bulunamadi!';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM sezon_fiyati
+        WHERE otel_id = p_otel_id
+          AND tip_adi = p_tip_adi
+          AND sezon_id <> COALESCE(p_haric_id, 0)
+          AND p_baslangic < bitis_tarihi
+          AND p_bitis > baslangic_tarihi
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Ayni oda tipi icin sezon tarihleri cakismaktadir!';
+    END IF;
+END //
+
+DROP PROCEDURE IF EXISTS sp_RezervasyonKontrol//
+
+CREATE PROCEDURE sp_RezervasyonKontrol(
+    IN p_otel_id     INT,
+    IN p_oda_tipi    VARCHAR(50),
+    IN p_kisi_sayisi INT,
+    IN p_giris       DATE,
+    IN p_cikis       DATE,
+    IN p_durum       BOOLEAN,
+    IN p_haric_id    INT
+)
+BEGIN
+    DECLARE v_kapasite   INT;
+    DECLARE v_toplam_oda INT;
+
+    IF p_giris IS NULL OR p_cikis IS NULL OR p_giris >= p_cikis THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Giris tarihi cikis tarihinden once olmalidir!';
+    END IF;
+
+    IF p_durum THEN
+        -- Kapasite kontrolü sırasında aynı oda tipine gelen eşzamanlı rezervasyonlar sıraya girer.
+        SELECT MAX(kapasite) INTO v_kapasite
+        FROM oda_tipi
+        WHERE otel_id = p_otel_id AND tip_adi = p_oda_tipi
+        FOR UPDATE;
+
+        IF v_kapasite IS NULL THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Oda tipi bulunamadi!';
+        END IF;
+
+        IF p_kisi_sayisi > v_kapasite THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Misafir sayisi oda kapasitesini asiyor!';
+        END IF;
+
+        SELECT COUNT(*) INTO v_toplam_oda
+        FROM oda
+        WHERE otel_id = p_otel_id AND tip_adi = p_oda_tipi;
+
+        IF v_toplam_oda = 0 THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Bu oda tipinde kayitli oda bulunmamaktadir!';
+        END IF;
+
+        IF fn_MaxKullanilanOda(p_otel_id, p_oda_tipi, p_giris, p_cikis, p_haric_id) >= v_toplam_oda THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Belirtilen tarihlerde yeterli oda bulunmamaktadir!';
+        END IF;
+    END IF;
+END //
+
+DROP PROCEDURE IF EXISTS sp_TemizlikTamamla//
+
+CREATE PROCEDURE sp_TemizlikTamamla(
+    IN p_otel_id INT,
+    IN p_oda_no  INT,
+    IN p_tarih   DATE
+)
+BEGIN
+    IF p_tarih > CURDATE() THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Temizlik tamamlanma tarihi gelecekte olamaz!';
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM konaklama
+               WHERE otel_id = p_otel_id AND oda_no = p_oda_no AND gercek_cikis IS NULL) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Konaklama devam ederken temizlik tamamlanamaz!';
+    END IF;
+
+    IF p_tarih < (SELECT MAX(gercek_cikis) FROM konaklama
+                  WHERE otel_id = p_otel_id AND oda_no = p_oda_no) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Temizlik tarihi son check-out tarihinden once olamaz!';
+    END IF;
+
+    UPDATE oda SET durum = 'Boş'
+    WHERE otel_id = p_otel_id AND oda_no = p_oda_no AND durum = 'Temizlikte';
+END //
+
+DROP TRIGGER IF EXISTS sezon_fiyati_cakisma_insert//
+
+CREATE TRIGGER sezon_fiyati_cakisma_insert
+BEFORE INSERT ON sezon_fiyati
+FOR EACH ROW
+    CALL sp_SezonKontrol(NEW.otel_id, NEW.tip_adi, NEW.baslangic_tarihi, NEW.bitis_tarihi, NULL)//
+
+DROP TRIGGER IF EXISTS sezon_fiyati_cakisma_update//
+
+CREATE TRIGGER sezon_fiyati_cakisma_update
+BEFORE UPDATE ON sezon_fiyati
+FOR EACH ROW
+BEGIN
+    IF NOT (NEW.otel_id <=> OLD.otel_id) OR NOT (NEW.tip_adi <=> OLD.tip_adi) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Sezonun otel ve oda tipi degistirilemez!';
+    END IF;
+
+    CALL sp_SezonKontrol(NEW.otel_id, NEW.tip_adi, NEW.baslangic_tarihi, NEW.bitis_tarihi, OLD.sezon_id);
+END //
+
+DROP TRIGGER IF EXISTS cakisanengelleme//
+
 CREATE TRIGGER cakisanengelleme
 BEFORE INSERT ON rezervasyon
 FOR EACH ROW
+    CALL sp_RezervasyonKontrol(NEW.otel_id, NEW.oda_tipi, NEW.kisi_sayisi,
+                               NEW.giris_tarihi, NEW.cikis_tarihi, NEW.durum, NULL)//
 
-BEGIN
-
-    DECLARE toplam_oda INT DEFAULT 0;
-    DECLARE tasma_sayisi INT DEFAULT 0;
-
-    -- Tarih kontrolü
-    IF NEW.giris_tarihi IS NULL
-       OR NEW.cikis_tarihi IS NULL
-       OR NEW.giris_tarihi >= NEW.cikis_tarihi THEN
-
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT =
-        'Giris tarihi cikis tarihinden once olmalidir!';
-
-    END IF;
-
-    IF NEW.durum = TRUE THEN
-
-        -- İlgili otelin oda sayısı
-        SELECT COUNT(*)
-        INTO toplam_oda
-        FROM oda
-        WHERE otel_id = NEW.otel_id
-          AND tip_adi = NEW.oda_tipi;
-
-        IF toplam_oda = 0 THEN
-
-            SIGNAL SQLSTATE '45000'
-            SET MESSAGE_TEXT =
-            'Bu otelde secilen oda tipinde oda bulunmamaktadir!';
-
-        END IF;
-
-        -- Tarih aralığındaki doluluk kontrolü
-        SELECT COUNT(*)
-        INTO tasma_sayisi
-
-        FROM (
-            SELECT gunler.kontrol_tarihi
-
-            FROM (
-                SELECT NEW.giris_tarihi AS kontrol_tarihi
-
-                UNION
-
-                SELECT r.giris_tarihi
-                FROM rezervasyon r
-                WHERE r.otel_id = NEW.otel_id
-                  AND r.oda_tipi = NEW.oda_tipi
-                  AND r.durum = TRUE
-                  AND r.giris_tarihi >= NEW.giris_tarihi
-                  AND r.giris_tarihi < NEW.cikis_tarihi
-
-            ) AS gunler
-
-            WHERE (
-                SELECT COUNT(*)
-                FROM rezervasyon r2
-                WHERE r2.otel_id = NEW.otel_id
-                  AND r2.oda_tipi = NEW.oda_tipi
-                  AND r2.durum = TRUE
-                  AND r2.giris_tarihi <= gunler.kontrol_tarihi
-                  AND r2.cikis_tarihi > gunler.kontrol_tarihi
-
-            ) >= toplam_oda
-
-        ) AS kapasite_asimi;
-
-        IF tasma_sayisi > 0 THEN
-
-            SIGNAL SQLSTATE '45000'
-            SET MESSAGE_TEXT =
-            'Belirtilen tarihlerde yeterli oda bulunmamaktadir!';
-
-        END IF;
-
-    END IF;
-
-END;
+DROP TRIGGER IF EXISTS rezervasyon_kontrol_update//
 
 CREATE TRIGGER rezervasyon_kontrol_update
 BEFORE UPDATE ON rezervasyon
 FOR EACH ROW
-
 BEGIN
-
-    DECLARE toplam_oda INT DEFAULT 0;
-    DECLARE tasma_sayisi INT DEFAULT 0;
-
-    -- Rezervasyon başka otele aktarılamaz
-    IF NEW.otel_id <> OLD.otel_id THEN
-
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT =
-        'Rezervasyon baska bir otele aktarilamaz!';
-
+    IF NOT (NEW.otel_id <=> OLD.otel_id) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Rezervasyon baska bir otele aktarilamaz!';
     END IF;
 
-    -- Tarih kontrolü
-    IF NEW.giris_tarihi IS NULL
-       OR NEW.cikis_tarihi IS NULL
-       OR NEW.giris_tarihi >= NEW.cikis_tarihi THEN
-
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT =
-        'Giris tarihi cikis tarihinden once olmalidir!';
-
+    -- Check-in sonrası oda tipi değişirse fiziksel oda ile fiyatlandırma birbirinden kopar.
+    IF NEW.oda_tipi <> OLD.oda_tipi
+       AND EXISTS (SELECT 1 FROM konaklama WHERE rezervasyon_id = OLD.rezervasyon_id) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Check-in sonrasi rezervasyon oda tipi degistirilemez!';
     END IF;
 
-    IF NEW.durum = TRUE THEN
+    CALL sp_RezervasyonKontrol(NEW.otel_id, NEW.oda_tipi, NEW.kisi_sayisi,
+                               NEW.giris_tarihi, NEW.cikis_tarihi, NEW.durum, OLD.rezervasyon_id);
+END //
 
-        SELECT COUNT(*)
-        INTO toplam_oda
-        FROM oda
-        WHERE otel_id = NEW.otel_id
-          AND tip_adi = NEW.oda_tipi;
-
-        IF toplam_oda = 0 THEN
-
-            SIGNAL SQLSTATE '45000'
-            SET MESSAGE_TEXT =
-            'Bu otelde secilen oda tipinde oda bulunmamaktadir!';
-
-        END IF;
-
-        SELECT COUNT(*)
-        INTO tasma_sayisi
-
-        FROM (
-            SELECT gunler.kontrol_tarihi
-
-            FROM (
-                SELECT NEW.giris_tarihi AS kontrol_tarihi
-
-                UNION
-
-                SELECT r.giris_tarihi
-                FROM rezervasyon r
-                WHERE r.otel_id = NEW.otel_id
-                  AND r.oda_tipi = NEW.oda_tipi
-                  AND r.durum = TRUE
-                  AND r.rezervasyon_id <> OLD.rezervasyon_id
-                  AND r.giris_tarihi >= NEW.giris_tarihi
-                  AND r.giris_tarihi < NEW.cikis_tarihi
-
-            ) AS gunler
-
-            WHERE (
-                SELECT COUNT(*)
-                FROM rezervasyon r2
-                WHERE r2.otel_id = NEW.otel_id
-                  AND r2.oda_tipi = NEW.oda_tipi
-                  AND r2.durum = TRUE
-                  AND r2.rezervasyon_id <> OLD.rezervasyon_id
-                  AND r2.giris_tarihi <= gunler.kontrol_tarihi
-                  AND r2.cikis_tarihi > gunler.kontrol_tarihi
-
-            ) >= toplam_oda
-
-        ) AS kapasite_asimi;
-
-        IF tasma_sayisi > 0 THEN
-
-            SIGNAL SQLSTATE '45000'
-            SET MESSAGE_TEXT =
-            'Guncelleme sonucunda oda kapasitesi asiliyor!';
-
-        END IF;
-
-    END IF;
-
-END;
+DROP TRIGGER IF EXISTS checkin_kontrol//
 
 CREATE TRIGGER checkin_kontrol
 BEFORE INSERT ON konaklama
 FOR EACH ROW
-
 BEGIN
+    DECLARE v_oda_durumu VARCHAR(20);
+    DECLARE v_oda_tipi   VARCHAR(50);
+    DECLARE v_kilit      INT;
+    DECLARE v_rez_sayisi INT;
+    DECLARE v_rez_giris  DATE;
+    DECLARE v_rez_cikis  DATE;
+    DECLARE v_kisi       INT;
+    DECLARE v_kapasite   INT;
 
-    DECLARE uygunluk INT DEFAULT 0;
-
-    -- Gerçek giriş tarihi kontrolü
-    IF NEW.gercek_giris IS NULL THEN
-
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT =
-        'Check-in tarihi bos olamaz!';
-
+    IF NEW.gercek_giris > CURDATE() THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Check-in tarihi gelecekte olamaz!';
     END IF;
 
-    -- Yeni konaklama kaydı açık olmalı
     IF NEW.gercek_cikis IS NOT NULL THEN
-
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT =
-        'Yeni konaklama kaydi check-out tarihiyle olusturulamaz!';
-
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Yeni konaklama kaydi check-out tarihiyle olusturulamaz!';
     END IF;
 
-    -- Rezervasyon, otel ve oda kontrolü
-    SELECT COUNT(*)
-    INTO uygunluk
+    -- Oda satırı kilitlenir, böylece aynı odaya eşzamanlı iki check-in yapılamaz.
+    SELECT MAX(durum), MAX(tip_adi) INTO v_oda_durumu, v_oda_tipi
+    FROM oda
+    WHERE otel_id = NEW.otel_id AND oda_no = NEW.oda_no
+    FOR UPDATE;
 
+    IF v_oda_durumu IS NULL OR v_oda_durumu <> 'Boş' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Oda bulunamadi veya check-in icin uygun durumda degil!';
+    END IF;
+
+    -- Rezervasyon kontrolleriyle aynı oda tipi kilidi alınır, böylece kapasite eşzamanlı aşılamaz.
+    SELECT COUNT(*) INTO v_kilit
+    FROM oda_tipi
+    WHERE otel_id = NEW.otel_id AND tip_adi = v_oda_tipi
+    FOR UPDATE;
+
+    SELECT COUNT(*), MAX(r.giris_tarihi), MAX(r.cikis_tarihi), MAX(r.kisi_sayisi), MAX(ot.kapasite)
+    INTO v_rez_sayisi, v_rez_giris, v_rez_cikis, v_kisi, v_kapasite
     FROM rezervasyon r
-
-    INNER JOIN oda o
-        ON o.otel_id = r.otel_id
-       AND o.otel_id = NEW.otel_id
-       AND o.oda_no = NEW.oda_no
-
+    JOIN oda_tipi ot ON ot.otel_id = r.otel_id AND ot.tip_adi = r.oda_tipi
     WHERE r.rezervasyon_id = NEW.rezervasyon_id
       AND r.otel_id = NEW.otel_id
-      AND r.durum = TRUE
-      AND r.oda_tipi = o.tip_adi
-      AND o.durum = 'Boş'
-      AND NEW.gercek_giris >= r.giris_tarihi
-      AND NEW.gercek_giris < r.cikis_tarihi;
+      AND r.oda_tipi = v_oda_tipi
+      AND r.durum = TRUE;
 
-    IF uygunluk = 0 THEN
-
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT =
-        'Check-in icin rezervasyon veya oda uygun degil!';
-
+    IF v_rez_sayisi = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Gecerli rezervasyon veya oda tipi eslesmesi bulunamadi!';
     END IF;
 
-    -- Personel aynı otele mi ait?
-    IF NEW.personel_id IS NOT NULL THEN
-
-        IF NOT EXISTS (
-            SELECT 1
-            FROM personel p
-            WHERE p.personel_id = NEW.personel_id
-              AND p.otel_id = NEW.otel_id
-        ) THEN
-
-            SIGNAL SQLSTATE '45000'
-            SET MESSAGE_TEXT =
-            'Personel bu otelde gorevli degil!';
-
-        END IF;
-
+    IF NEW.gercek_giris < v_rez_giris OR NEW.gercek_giris >= v_rez_cikis THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Check-in tarihi rezervasyon tarih araliginda degil!';
     END IF;
 
-END;
+    IF v_kisi > v_kapasite THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Misafir sayisi oda kapasitesini asiyor!';
+    END IF;
+
+    -- Aynı odada açık veya giriş tarihiyle çakışan başka konaklama olmamalıdır.
+    IF EXISTS (SELECT 1 FROM konaklama
+               WHERE otel_id = NEW.otel_id
+                 AND oda_no = NEW.oda_no
+                 AND COALESCE(gercek_cikis, '9999-12-31') > NEW.gercek_giris) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Bu odada cakisan baska bir konaklama bulunuyor!';
+    END IF;
+END //
+
+DROP TRIGGER IF EXISTS checkin_oda_durumu//
 
 CREATE TRIGGER checkin_oda_durumu
 AFTER INSERT ON konaklama
 FOR EACH ROW
+    UPDATE oda SET durum = 'Dolu'
+    WHERE otel_id = NEW.otel_id AND oda_no = NEW.oda_no//
 
-BEGIN
-
-    UPDATE oda
-    SET durum = 'Dolu'
-    WHERE otel_id = NEW.otel_id
-      AND oda_no = NEW.oda_no;
-
-END;
+DROP TRIGGER IF EXISTS checkout_kontrol//
 
 CREATE TRIGGER checkout_kontrol
 BEFORE UPDATE ON konaklama
 FOR EACH ROW
-
 BEGIN
+    DECLARE v_oda_dolu INT;
 
-    IF OLD.gercek_cikis IS NULL
-       AND NEW.gercek_cikis IS NOT NULL THEN
-
-        IF NEW.gercek_giris IS NULL
-           OR NEW.gercek_cikis < NEW.gercek_giris THEN
-
-            SIGNAL SQLSTATE '45000'
-            SET MESSAGE_TEXT =
-            'Check-out tarihi gecersiz!';
-
-        END IF;
-
-        IF NOT EXISTS (
-            SELECT 1
-            FROM oda o
-            WHERE o.otel_id = NEW.otel_id
-              AND o.oda_no = NEW.oda_no
-              AND o.durum = 'Dolu'
-        ) THEN
-
-            SIGNAL SQLSTATE '45000'
-            SET MESSAGE_TEXT =
-            'Oda check-out icin uygun durumda degil!';
-
-        END IF;
-
+    IF NOT (NEW.rezervasyon_id <=> OLD.rezervasyon_id) OR NOT (NEW.otel_id <=> OLD.otel_id)
+       OR NOT (NEW.oda_no <=> OLD.oda_no) OR NOT (NEW.gercek_giris <=> OLD.gercek_giris) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Konaklama kimligi, oda ve giris bilgileri degistirilemez!';
     END IF;
 
-END;
+    IF OLD.gercek_cikis IS NOT NULL AND NOT (NEW.gercek_cikis <=> OLD.gercek_cikis) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Kapatilmis konaklama tekrar acilamaz!';
+    END IF;
+
+    IF OLD.gercek_cikis IS NULL AND NEW.gercek_cikis IS NOT NULL THEN
+        IF NEW.gercek_cikis <= NEW.gercek_giris THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Check-out tarihi giris tarihinden sonra olmalidir!';
+        END IF;
+
+        IF NEW.gercek_cikis > CURDATE() THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Gercek check-out tarihi gelecekte olamaz!';
+        END IF;
+
+        SELECT COUNT(*) INTO v_oda_dolu
+        FROM oda
+        WHERE otel_id = NEW.otel_id AND oda_no = NEW.oda_no AND durum = 'Dolu'
+        FOR UPDATE;
+
+        IF v_oda_dolu = 0 THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Oda check-out icin Dolu durumunda olmalidir!';
+        END IF;
+    END IF;
+END //
+
+DROP TRIGGER IF EXISTS checkout_oda_durumu//
 
 CREATE TRIGGER checkout_oda_durumu
 AFTER UPDATE ON konaklama
 FOR EACH ROW
+    UPDATE oda SET durum = 'Temizlikte'
+    WHERE otel_id = NEW.otel_id AND oda_no = NEW.oda_no
+      AND OLD.gercek_cikis IS NULL AND NEW.gercek_cikis IS NOT NULL//
 
-BEGIN
-
-    IF OLD.gercek_cikis IS NULL
-       AND NEW.gercek_cikis IS NOT NULL THEN
-
-        UPDATE oda
-        SET durum = 'Temizlikte'
-        WHERE otel_id = NEW.otel_id
-          AND oda_no = NEW.oda_no;
-
-    END IF;
-
-END;
+DROP TRIGGER IF EXISTS log_rezervasyon_insert//
 
 CREATE TRIGGER log_rezervasyon_insert
 AFTER INSERT ON rezervasyon
 FOR EACH ROW
+    INSERT INTO islem_log (otel_id, tablo_adi, islem) VALUES (NEW.otel_id, 'rezervasyon', 'INSERT')//
 
-BEGIN
-
-    INSERT INTO islem_log
-    (otel_id, tablo_adi, islem, islem_tarihi)
-
-    VALUES
-    (NEW.otel_id, 'rezervasyon', 'INSERT', NOW());
-
-END;
+DROP TRIGGER IF EXISTS log_rezervasyon_update//
 
 CREATE TRIGGER log_rezervasyon_update
 AFTER UPDATE ON rezervasyon
 FOR EACH ROW
+    INSERT INTO islem_log (otel_id, tablo_adi, islem) VALUES (NEW.otel_id, 'rezervasyon', 'UPDATE')//
 
-BEGIN
-
-    INSERT INTO islem_log
-    (otel_id, tablo_adi, islem, islem_tarihi)
-
-    VALUES
-    (NEW.otel_id, 'rezervasyon', 'UPDATE', NOW());
-
-END;
+DROP TRIGGER IF EXISTS log_rezervasyon_delete//
 
 CREATE TRIGGER log_rezervasyon_delete
 AFTER DELETE ON rezervasyon
 FOR EACH ROW
+    INSERT INTO islem_log (otel_id, tablo_adi, islem) VALUES (OLD.otel_id, 'rezervasyon', 'DELETE')//
 
-BEGIN
+DROP TRIGGER IF EXISTS log_odeme_insert//
 
-    INSERT INTO islem_log
-    (otel_id, tablo_adi, islem, islem_tarihi)
-
-    VALUES
-    (OLD.otel_id, 'rezervasyon', 'DELETE', NOW());
-
-END;
-
+-- Ödeme tablosunda otel_id olmadığı için otel, bağlı konaklamadan alınır.
 CREATE TRIGGER log_odeme_insert
 AFTER INSERT ON odeme
 FOR EACH ROW
+    INSERT INTO islem_log (otel_id, tablo_adi, islem)
+    SELECT otel_id, 'odeme', 'INSERT' FROM konaklama WHERE rezervasyon_id = NEW.konaklama_id//
 
-BEGIN
-
-    INSERT INTO islem_log
-    (otel_id, tablo_adi, islem, islem_tarihi)
-
-    SELECT
-        k.otel_id,
-        'odeme',
-        'INSERT',
-        NOW()
-
-    FROM konaklama k
-
-    WHERE k.konaklama_id = NEW.konaklama_id;
-
-END;
+DROP TRIGGER IF EXISTS log_odeme_update//
 
 CREATE TRIGGER log_odeme_update
 AFTER UPDATE ON odeme
 FOR EACH ROW
+    INSERT INTO islem_log (otel_id, tablo_adi, islem)
+    SELECT DISTINCT otel_id, 'odeme', 'UPDATE' FROM konaklama
+    WHERE rezervasyon_id IN (OLD.konaklama_id, NEW.konaklama_id)//
 
-BEGIN
-
-    INSERT INTO islem_log
-    (otel_id, tablo_adi, islem, islem_tarihi)
-
-    SELECT
-        k.otel_id,
-        'odeme',
-        'UPDATE',
-        NOW()
-
-    FROM konaklama k
-
-    WHERE k.konaklama_id = NEW.konaklama_id;
-
-END;
+DROP TRIGGER IF EXISTS log_odeme_delete//
 
 CREATE TRIGGER log_odeme_delete
 AFTER DELETE ON odeme
 FOR EACH ROW
+    INSERT INTO islem_log (otel_id, tablo_adi, islem)
+    SELECT otel_id, 'odeme', 'DELETE' FROM konaklama WHERE rezervasyon_id = OLD.konaklama_id//
 
+DROP TRIGGER IF EXISTS temizlik_tamamlandi_insert//
+
+CREATE TRIGGER temizlik_tamamlandi_insert
+AFTER INSERT ON temizlik_kaydi
+FOR EACH ROW
 BEGIN
+    IF NEW.durum THEN
+        CALL sp_TemizlikTamamla(NEW.otel_id, NEW.oda_no, NEW.tarih);
+    END IF;
+END //
 
-    INSERT INTO islem_log
-    (otel_id, tablo_adi, islem, islem_tarihi)
+DROP TRIGGER IF EXISTS temizlik_tamamlandi_update//
 
-    SELECT
-        k.otel_id,
-        'odeme',
-        'DELETE',
-        NOW()
+CREATE TRIGGER temizlik_tamamlandi_update
+AFTER UPDATE ON temizlik_kaydi
+FOR EACH ROW
+BEGIN
+    IF OLD.durum AND NOT NEW.durum THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Tamamlanmis temizlik kaydi geri alinamaz!';
+    END IF;
 
-    FROM konaklama k
+    IF OLD.durum AND (NOT (NEW.otel_id <=> OLD.otel_id) OR NOT (NEW.oda_no <=> OLD.oda_no)
+                      OR NOT (NEW.tarih <=> OLD.tarih)) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Tamamlanmis temizlik kaydinin oda ve tarihi degistirilemez!';
+    END IF;
 
-    WHERE k.konaklama_id = OLD.konaklama_id;
+    -- Doğrulama yalnızca tamamlanma (FALSE -> TRUE) anında yapılır.
+    IF NOT OLD.durum AND NEW.durum THEN
+        CALL sp_TemizlikTamamla(NEW.otel_id, NEW.oda_no, NEW.tarih);
+    END IF;
+END //
 
-END;
+DELIMITER ;
