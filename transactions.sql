@@ -1,24 +1,24 @@
---NOT: bu transactionun mysqlde çalışması için tabloların InnoDB motorunu kullanması gerekir motor kontrolü "SHOW TABLE STATUS" ile motor seçimi ise tablonun sonuna "ENGINE = InnoDB" eklenerek tamamlanır
+DELIMITER //
+
+DROP PROCEDURE IF EXISTS check_out_yap//
+
 CREATE PROCEDURE check_out_yap(
     IN p_konaklama_id INT,
-    IN p_dekont_no VARCHAR(50),
-    IN p_tutar INT,
-    IN p_odeme_turu VARCHAR(50)
+    IN p_dekont_no    VARCHAR(50),
+    IN p_tutar        DECIMAL(12,2),
+    IN p_odeme_turu   VARCHAR(50)
 )
-
 BEGIN
-
-    DECLARE v_oda_no INT;
+    DECLARE v_kayit_sayisi INT;
     DECLARE v_gercek_giris DATE;
     DECLARE v_gercek_cikis DATE;
-    DECLARE v_oda_durumu VARCHAR(20);
-    DECLARE v_kayit_yok BOOLEAN DEFAULT FALSE;
+    DECLARE v_toplam_borc  DECIMAL(12,2);
+    DECLARE v_onceki_odeme DECIMAL(12,2);
+    DECLARE v_kalan_borc   DECIMAL(12,2);
+    DECLARE v_yeni_odeme   DECIMAL(12,2) DEFAULT COALESCE(p_tutar, 0);
+    DECLARE v_mesaj        VARCHAR(128);
 
-    -- Konaklama kaydı bulunamazsa
-    DECLARE CONTINUE HANDLER FOR NOT FOUND
-        SET v_kayit_yok = TRUE;
-
-    -- Herhangi bir SQL hatasında rollback
+    -- Herhangi bir adım hata verirse tüm işlem geri alınır ve hata çağırana iletilir.
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
         ROLLBACK;
@@ -27,101 +27,63 @@ BEGIN
 
     START TRANSACTION;
 
-    -- 1. Konaklama ve oda bilgilerini al
-    SELECT
-        k.oda_no,
-        k.gercek_giris,
-        k.gercek_cikis,
-        o.durum
-
-    INTO
-        v_oda_no,
-        v_gercek_giris,
-        v_gercek_cikis,
-        v_oda_durumu
-
-    FROM konaklama k
-
-    JOIN oda o
-        ON k.oda_no = o.oda_no
-
-    WHERE k.konaklama_id = p_konaklama_id
-
+    -- Konaklama satırı kilitlenir, böylece aynı konaklama için eşzamanlı ödeme ve check-out yapılamaz.
+    SELECT COUNT(*), MAX(gercek_giris), MAX(gercek_cikis) INTO v_kayit_sayisi, v_gercek_giris, v_gercek_cikis
+    FROM konaklama
+    WHERE rezervasyon_id = p_konaklama_id
     FOR UPDATE;
 
-    -- Kayıt kontrolü
-    IF v_kayit_yok = TRUE THEN
-
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT =
-        'Konaklama kaydi bulunamadi!';
-
+    IF v_kayit_sayisi = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Konaklama kaydi bulunamadi!';
     END IF;
 
-    -- Check-in yapılmış mı?
-    IF v_gercek_giris IS NULL THEN
-
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT =
-        'Bu konaklama icin check-in yapilmamis!';
-
-    END IF;
-
-    -- Daha önce check-out yapılmış mı?
     IF v_gercek_cikis IS NOT NULL THEN
-
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT =
-        'Bu konaklama zaten kapatilmis!';
-
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Bu konaklama zaten kapatilmis!';
     END IF;
 
-    -- Oda dolu mu?
-    IF v_oda_durumu <> 'Dolu' THEN
-
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT =
-        'Oda check-out icin uygun durumda degil!';
-
+    IF CURDATE() <= v_gercek_giris THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Check-out icin giris tarihinden sonra en az bir gun gecmelidir!';
     END IF;
 
-    -- Ödeme bilgileri kontrolü
-    IF p_dekont_no IS NULL
-       OR p_tutar IS NULL
-       OR p_tutar < 0
-       OR p_odeme_turu IS NULL THEN
+    CALL sp_KonaklamaToplamTutar(p_konaklama_id, v_toplam_borc);
 
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT =
-        'Odeme bilgileri gecersiz!';
-
-    END IF;
-
-    -- 2. Konaklamayı kapat
-    UPDATE konaklama
-
-    SET gercek_cikis = CURDATE()
-
+    SELECT COALESCE(SUM(tutar), 0) INTO v_onceki_odeme
+    FROM odeme
     WHERE konaklama_id = p_konaklama_id;
 
-    -- 3. Ödeme kaydını oluştur
-    INSERT INTO odeme (
-        dekont_no,
-        tarih,
-        konaklama_id,
-        tutar,
-        odeme_turu
-    )
+    SET v_kalan_borc = v_toplam_borc - v_onceki_odeme;
 
-    VALUES (
-        p_dekont_no,
-        CURDATE(),
-        p_konaklama_id,
-        p_tutar,
-        p_odeme_turu
-    );
+    IF v_kalan_borc < 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Onceki odemeler toplam konaklama tutarini asiyor!';
+    END IF;
 
-    -- 4. İşlemleri kalıcı hale getir
+    -- Check-out için kalan borcun tamamı ödenmelidir; borç yoksa ödeme alınmaz.
+    IF v_yeni_odeme <> v_kalan_borc THEN
+        SET v_mesaj = CONCAT('Odeme tutari kalan borca esit olmalidir! Kalan borc: ', v_kalan_borc);
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_mesaj;
+    END IF;
+
+    IF v_yeni_odeme > 0 AND (TRIM(COALESCE(p_dekont_no, '')) = '' OR TRIM(COALESCE(p_odeme_turu, '')) = '') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Dekont numarasi veya odeme turu gecersiz!';
+    END IF;
+
+    -- Oda durumu kontrolünü checkout_kontrol, odayı Temizlikte yapmayı checkout_oda_durumu trigger'ı üstlenir.
+    UPDATE konaklama
+    SET gercek_cikis = CURDATE()
+    WHERE rezervasyon_id = p_konaklama_id;
+
+    IF v_yeni_odeme > 0 THEN
+        INSERT INTO odeme (dekont_no, tarih, konaklama_id, tutar, odeme_turu)
+        VALUES (p_dekont_no, CURDATE(), p_konaklama_id, v_yeni_odeme, p_odeme_turu);
+    END IF;
+
     COMMIT;
 
-END;
+    SELECT p_konaklama_id AS konaklama_id,
+           v_toplam_borc  AS toplam_borc,
+           v_onceki_odeme AS onceki_odemeler,
+           v_yeni_odeme   AS yeni_odeme,
+           'Check-out islemi basariyla tamamlandi.' AS sonuc;
+END //
+
+DELIMITER ;
