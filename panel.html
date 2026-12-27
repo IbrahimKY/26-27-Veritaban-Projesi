@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OtelRezerv — Panel</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 42 36%22%3E%3Cpath fill=%22%23078c6d%22 d=%22M3 30 17 7l7 11 5-8 10 20H3Z%22/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="panel-body">
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html" aria-label="OtelRezerv ana sayfa">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 42 36" role="img"><path d="M3 30 17 7l7 11 5-8 10 20H3Z"/><path d="m14 30 7-12 7 12M23 30l6-10 6 10"/></svg>
+        </span>
+        <span>Otel<span>Rezerv</span></span>
+      </a>
+      <div class="panel-user">
+        <label class="otel-picker" id="otelPickerWrap" hidden>Otel <select id="otelPicker"></select></label>
+        <span class="user-chip" id="kullaniciBilgi"></span>
+      </div>
+      <div class="header-actions">
+        <button class="theme-toggle" id="themeToggle" type="button" aria-label="Koyu temaya geç" aria-pressed="false">
+          <span class="theme-toggle-knob"><span class="sun-icon">☀</span><span class="moon-icon">☾</span></span>
+        </button>
+        <a class="login-button panel-link" href="index.html">Siteye dön</a>
+        <button class="login-button" type="button" id="cikisButton">Çıkış yap</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container panel-main" id="main">
+    <div class="panel-heading">
+      <div><span class="section-kicker" id="panelRol"></span><h1 id="panelBaslik">Panel</h1></div>
+    </div>
+    <nav class="panel-tabs" id="panelTabs" role="tablist" aria-label="Panel bölümleri"></nav>
+    <section class="panel-content" id="panelIcerik" aria-live="polite"></section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="common.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>
