@@ -5,10 +5,10 @@ WHERE otel_id = 1 AND oda_tipi = 'Standart'
   AND giris_tarihi < '2026-07-01' AND cikis_tarihi > '2026-06-01';
 
 EXPLAIN ANALYZE
-SELECT * FROM konaklama WHERE otel_id = 1 AND oda_no = 305;
+SELECT * FROM konaklama WHERE otel_id = 1 AND oda_no = 101;
 
 EXPLAIN ANALYZE
-SELECT * FROM misafir WHERE email = 'misafir1@test.com';
+SELECT * FROM misafir WHERE email = 'misafir1@example.com';
 
 -- Oda numarası ve e-posta için FK ve UNIQUE indeksleri zaten var, yalnızca tarih indeksleri eklenir.
 CREATE INDEX idx_rezervasyon_tarih     ON rezervasyon (otel_id, oda_tipi, giris_tarihi, cikis_tarihi);
@@ -22,7 +22,7 @@ WHERE otel_id = 1 AND oda_tipi = 'Standart'
   AND giris_tarihi < '2026-07-01' AND cikis_tarihi > '2026-06-01';
 
 EXPLAIN ANALYZE
-SELECT * FROM konaklama WHERE otel_id = 1 AND oda_no = 305;
+SELECT * FROM konaklama WHERE otel_id = 1 AND oda_no = 101;
 
 EXPLAIN ANALYZE
-SELECT * FROM misafir WHERE email = 'misafir1@test.com';
+SELECT * FROM misafir WHERE email = 'misafir1@example.com';
