@@ -19,10 +19,12 @@ CREATE TABLE personel (
     FOREIGN KEY (otel_id) REFERENCES otel(otel_id)
 ) ENGINE = InnoDB;
 
+-- Personel kullanıcılarında iliskili_kisi personel_id'yi, misafirlerde tc_pasaport'u tutar.
 CREATE TABLE kullanici (
     giris_bilgileri VARCHAR(50) PRIMARY KEY,
-    rol             VARCHAR(50),
-    iliskili_kisi   VARCHAR(50)
+    sifre_hash      VARCHAR(100) NOT NULL,
+    rol             VARCHAR(50) NOT NULL CHECK (rol IN ('misafir', 'resepsiyon', 'yonetici')),
+    iliskili_kisi   VARCHAR(50) NOT NULL
 ) ENGINE = InnoDB;
 
 CREATE TABLE misafir (
